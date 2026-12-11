@@ -1,0 +1,25 @@
+{
+  "id": "sketchboard",
+  "name": "SketchBoard",
+  "series": "Sketch",
+  "tagline": "함께 그리는 화이트보드",
+  "description": "여러 명이 실시간으로 함께 그리는 무료 화이트보드. 보드 수·그리기 제한·워터마크·광고·로그인이 없고, PNG·SVG 내보내기까지 전부 무료입니다.",
+  "free": true,
+  "repository": "https://github.com/BraveKoon/SketchBoard",
+  "icon": "desktop/build/icon.png",
+  "theme": { "background": "#F4F1EA", "surface": "#FFFFFF", "accent": "#D97757" },
+  "downloads": {
+    "windows": {
+      "label": "Windows 설치 파일 (.exe)",
+      "file": "SketchBoard-Setup.exe",
+      "url": "https://github.com/BraveKoon/SketchBoard/releases/latest/download/SketchBoard-Setup.exe"
+    },
+    "macos": {
+      "label": "macOS 설치 파일 (.pkg, Apple Silicon + Intel)",
+      "file": "SketchBoard.pkg",
+      "url": "https://github.com/BraveKoon/SketchBoard/releases/latest/download/SketchBoard.pkg"
+    },
+    "releases": "https://github.com/BraveKoon/SketchBoard/releases/latest"
+  },
+  "ios": { "bundleId": "com.bravekoon.sketchboard", "distribution": "testflight" }
+}

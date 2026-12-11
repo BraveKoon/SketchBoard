@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "SketchBoard",
+    "slug": "sketchboard",
+    "scheme": "sketchboard",
+    "version": "0.1.0",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "icon": "./assets/icon.png",
+    "platforms": ["ios"],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.bravekoon.sketchboard",
+      "buildNumber": "1",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
+        "NSLocalNetworkUsageDescription": "같은 Wi-Fi에 있는 친구가 연 방에 들어가 함께 그리기 위해 로컬 네트워크 접근이 필요합니다."
+      }
+    },
+    "plugins": [
+      ["expo-splash-screen", { "backgroundColor": "#F4F1EA", "image": "./assets/splash-icon.png", "imageWidth": 160 }]
+    ]
+  }
+}
