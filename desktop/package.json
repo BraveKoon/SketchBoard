@@ -1,0 +1,59 @@
+{
+  "name": "sketchboard-desktop",
+  "productName": "SketchBoard",
+  "version": "0.1.0",
+  "description": "여러 명이 함께 그리는 무료 화이트보드",
+  "author": "BraveKoon",
+  "private": true,
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "dist:win": "electron-builder --win nsis --x64",
+    "dist:mac": "electron-builder --mac pkg --universal"
+  },
+  "dependencies": {
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.bravekoon.sketchboard",
+    "productName": "SketchBoard",
+    "copyright": "Copyright © BraveKoon",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["src/**/*", "package.json"],
+    "fileAssociations": [
+      { "ext": "sketchboard", "name": "SketchBoard 보드", "role": "Editor" }
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.png",
+      "artifactName": "SketchBoard-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "language": "1042",
+      "shortcutName": "SketchBoard"
+    },
+    "mac": {
+      "target": [{ "target": "pkg", "arch": ["universal"] }],
+      "icon": "build/icon.png",
+      "category": "public.app-category.productivity",
+      "artifactName": "SketchBoard.${ext}"
+    },
+    "pkg": {
+      "installLocation": "/Applications",
+      "allowAnywhere": true,
+      "allowCurrentUserHome": false
+    }
+  },
+  "repository": { "type": "git", "url": "https://github.com/BraveKoon/SketchBoard.git" },
+  "homepage": "https://github.com/BraveKoon/SketchBoard"
+}

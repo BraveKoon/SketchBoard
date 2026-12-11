@@ -1,0 +1,11 @@
+{
+  "name": "sketchboard-relay",
+  "version": "0.1.0",
+  "description": "SketchBoard 실시간 협업 릴레이 서버 (무료 Node 호스팅에 올려서 인터넷으로 함께 그리기)",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "scripts": { "start": "node index.js" },
+  "engines": { "node": ">=20" },
+  "dependencies": { "ws": "^8.23.2" }
+}

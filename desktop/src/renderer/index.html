@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src ws: wss:" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SketchBoard</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><span class="brand-name">SketchBoard</span></div>
+    <div class="group">
+      <button class="icon-btn" id="btnUndo" title="되돌리기 (Ctrl+Z)" aria-label="되돌리기">↶</button>
+      <button class="icon-btn" id="btnRedo" title="다시 하기 (Ctrl+Y)" aria-label="다시 하기">↷</button>
+    </div>
+    <div class="group zoom">
+      <button class="icon-btn" id="btnZoomOut" title="축소 (-)" aria-label="축소">−</button>
+      <button class="zoom-label" id="btnZoomReset" title="100%로 (0)">100%</button>
+      <button class="icon-btn" id="btnZoomIn" title="확대 (+)" aria-label="확대">＋</button>
+      <button class="icon-btn" id="btnFit" title="그림 전체 보기 (F)" aria-label="그림 전체 보기">⤢</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="peers" id="peers" aria-live="polite"></div>
+    <button class="btn ghost" id="btnOpen" title="열기 (Ctrl+O)">열기</button>
+    <button class="btn ghost" id="btnSave" title="저장 (Ctrl+S)">저장</button>
+    <button class="btn secondary" id="btnExport">내보내기</button>
+    <button class="btn primary" id="btnShare">👥 함께 그리기</button>
+  </header>
+
+  <main class="stage">
+    <nav class="tools" id="tools" aria-label="그리기 도구">
+      <button class="tool" data-tool="hand" title="이동 (V) · 스페이스를 누른 채 끌어도 돼요"><span>✋</span>이동</button>
+      <button class="tool" data-tool="pen" title="펜 (P)"><span>✏️</span>펜</button>
+      <button class="tool" data-tool="highlighter" title="형광펜 (M)"><span>🖍️</span>형광펜</button>
+      <button class="tool" data-tool="eraser" title="지우개 (E)"><span>🧽</span>지우개</button>
+      <hr />
+      <button class="tool" data-tool="line" title="선 (L)"><span>／</span>선</button>
+      <button class="tool" data-tool="arrow" title="화살표 (A)"><span>➜</span>화살표</button>
+      <button class="tool" data-tool="rect" title="사각형 (R)"><span>▭</span>사각형</button>
+      <button class="tool" data-tool="ellipse" title="원 (O)"><span>◯</span>원</button>
+      <hr />
+      <button class="tool" data-tool="text" title="글자 (T)"><span>Aa</span>글자</button>
+      <button class="tool" data-tool="sticky" title="메모지 (N)"><span>🗒️</span>메모지</button>
+    </nav>
+
+    <canvas id="board" tabindex="0" aria-label="화이트보드"></canvas>
+    <textarea id="editor" hidden aria-label="글자 입력" spellcheck="false"></textarea>
+
+    <div class="empty-hint" id="hint">
+      <strong>빈 보드예요</strong>
+      <span>아무 데나 끌어서 그려 보세요 · 친구와 함께하려면 <b>함께 그리기</b></span>
+    </div>
+
+    <div class="props" id="props">
+      <div class="swatches" id="swatches" role="radiogroup" aria-label="색"></div>
+      <div class="sizes" id="sizes" role="radiogroup" aria-label="굵기"></div>
+    </div>
+  </main>
+
+  <dialog id="shareDialog" class="sheet">
+    <h2>함께 그리기</h2>
+    <label class="field"><span>내 이름</span><input id="nameInput" maxlength="24" placeholder="이름" /></label>
+
+    <section id="shareIdle">
+      <h3>방 만들기 <small>같은 Wi-Fi/공유기 안에서</small></h3>
+      <p class="hint">버튼을 누르면 내 컴퓨터가 방이 돼요. 아래 초대 주소를 친구에게 보내세요. 서버도 가입도 필요 없어요.</p>
+      <button class="btn primary big wide" id="btnHost">방 열기</button>
+      <h3>초대 주소로 참가</h3>
+      <div class="row">
+        <input id="joinInput" placeholder="ws://192.168.0.5:8787/ABC123" aria-label="초대 주소" spellcheck="false" />
+        <button class="btn secondary" id="btnJoin">참가</button>
+      </div>
+      <p class="hint">인터넷 너머 친구와는 <code>server/</code> 릴레이를 무료 호스팅에 올리고 <code>wss://…</code> 주소를 쓰면 돼요 (docs/COLLAB.md). 릴레이 주소만 적으면 새 방을 만들어요.</p>
+    </section>
+
+    <section id="shareLive" hidden>
+      <p class="live-status" id="liveStatus"></p>
+      <label class="field"><span>초대 주소 (눌러서 복사)</span></label>
+      <div id="inviteList" class="invites"></div>
+      <p class="hint" id="inviteHint"></p>
+      <button class="btn danger wide" id="btnLeave">방에서 나가기</button>
+    </section>
+
+    <p class="status" id="shareStatus" role="status"></p>
+    <div class="sheet-actions"><button class="btn ghost" id="shareClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="exportDialog" class="sheet">
+    <h2>내보내기</h2>
+    <p class="hint">그림이 있는 부분만 잘라서 저장해요. 워터마크는 없어요.</p>
+    <div class="sheet-actions col">
+      <button class="btn primary big" id="exportPng">🖼 이미지 (PNG)</button>
+      <button class="btn secondary big" id="exportSvg">✏️ 벡터 (SVG)</button>
+      <button class="btn ghost" id="exportClose">닫기</button>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" hidden role="status"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

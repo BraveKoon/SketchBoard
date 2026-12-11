@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  shared-and-desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shared/ copies are in sync
+        run: scripts/sync-shared.sh --check
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install desktop deps (skip Electron binary download)
+        working-directory: desktop
+        run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Unit tests (board model, undo, sync, relay)
+        working-directory: desktop
+        run: npm test
+
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+        working-directory: server
+      - name: Relay starts and answers health checks
+        working-directory: server
+        run: |
+          PORT=8787 node index.js &
+          pid=$!
+          for i in 1 2 3 4 5 6 7 8 9 10; do curl -fsS http://127.0.0.1:8787/ && break || sleep 1; done
+          kill $pid
+
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+        working-directory: mobile
+      - name: Typecheck
+        run: npm run typecheck
+        working-directory: mobile
+      - name: JS bundle compiles for iOS
+        run: npx expo export --platform ios --output-dir "$RUNNER_TEMP/export"
+        working-directory: mobile
+        env:
+          CI: '1'
+      - name: Native iOS project can be generated
+        run: npx expo prebuild --platform ios --no-install
+        working-directory: mobile
+        env:
+          CI: '1'
