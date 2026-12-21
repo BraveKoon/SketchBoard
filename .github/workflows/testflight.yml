@@ -27,18 +27,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Values pasted into GitHub Secrets often carry a trailing newline or space, which makes xcodebuild
+      # fail with "No Account for Team". Strip whitespace once here; later steps read the cleaned values.
       - name: Check required secrets
         env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          RAW_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          RAW_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          RAW_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          RAW_ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
-          missing=0
-          for v in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
-            if [ -z "${!v}" ]; then echo "::error::GitHub secret $v is not set (see docs/TESTFLIGHT.md)"; missing=1; fi
-          done
-          exit $missing
+          bad=0
+          check() { # name, pattern, hint
+            local raw="RAW_$1" v
+            v="$(printf '%s' "${!raw}" | tr -d '[:space:]')"
+            if [ -z "$v" ]; then echo "::error::GitHub secret $1 is not set (see docs/TESTFLIGHT.md)"; bad=1; return; fi
+            echo "::add-mask::$v"
+            [ "$v" = "${!raw}" ] || echo "::notice::$1 had extra whitespace; using the trimmed value"
+            if ! printf '%s' "$v" | grep -Eq "$2"; then echo "::error::GitHub secret $1 does not look right: expected $3"; bad=1; fi
+            echo "$1=$v" >> "$GITHUB_ENV"
+          }
+          check ASC_KEY_ID '^[A-Z0-9]+$' 'the key ID (letters and digits)'
+          check ASC_ISSUER_ID '^[0-9a-fA-F-]{36}$' 'the issuer UUID'
+          check APPLE_TEAM_ID '^[A-Z0-9]{10}$' 'the 10-character team ID'
+          if [ -z "$RAW_ASC_KEY_P8" ]; then echo "::error::GitHub secret ASC_KEY_P8 is not set (see docs/TESTFLIGHT.md)"; bad=1; fi
+          exit $bad
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:
@@ -82,10 +94,6 @@ jobs:
           head -1 "$KEY_PATH" | grep -q "BEGIN PRIVATE KEY" || { echo "::error::ASC_KEY_P8 must contain the full .p8 text including the BEGIN/END lines"; exit 1; }
 
       - name: Archive
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -o pipefail
           xcodebuild archive \
@@ -100,10 +108,6 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/archive.log" | tail -n 200
 
       - name: Export and upload to TestFlight
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -o pipefail
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
