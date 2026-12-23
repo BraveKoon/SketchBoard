@@ -1,17 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
-import { Alert, AppState, StyleSheet, View } from 'react-native';
+import { ActionSheetIOS, Alert, AppState, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
-import { BoardEngine } from './src/engine';
+import { PngExport } from './src/components/PngExport';
+import { TabBar, type TabId } from './src/components/TabBar';
+import { BoardEngine, type Tool as DrawTool } from './src/engine';
+import { sharePng, shareText } from './src/exporter';
 import { library } from './src/library';
 import { BoardScreen } from './src/screens/BoardScreen';
+import { ExportScreen } from './src/screens/ExportScreen';
+import { FilesScreen } from './src/screens/FilesScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { RoomSheet } from './src/screens/RoomSheet';
+import { SearchScreen } from './src/screens/SearchScreen';
+import { ToolsScreen } from './src/screens/ToolsScreen';
+import { deserialize, toSvg, visible, type Board } from './src/shared/board';
 import { openBytes } from './src/shared/hwp';
 import type { BoardEntry } from './src/shared/library';
 import { colors } from './src/theme';
+import type { ExportKind, Tool } from './src/tools';
 
 const MAX_FILE = 50 * 1024 * 1024;
 const message = (e: unknown) => (e instanceof Error ? e.message : '');
@@ -19,7 +28,10 @@ const message = (e: unknown) => (e instanceof Error ? e.message : '');
 export default function App() {
   const engine = useMemo(() => new BoardEngine(), []);
   const [, rerender] = useReducer((n: number) => n + 1, 0);
-  const [screen, setScreen] = useState<'home' | 'board'>('home');
+  const [screen, setScreen] = useState<'tabs' | 'board'>('tabs');
+  const [tab, setTab] = useState<TabId>('home');
+  const [exporting, setExporting] = useState<(Tool & { action: { exportAs: ExportKind } }) | null>(null);
+  const [png, setPng] = useState<{ board: Board; name: string } | null>(null);
   const [ready, setReady] = useState(false);
   const [joining, setJoining] = useState(false);
   const [boards, setBoards] = useState<BoardEntry[]>([]);
@@ -38,7 +50,7 @@ export default function App() {
     return () => { off(); sub.remove(); engine.leave(); };
   }, [engine, refresh]);
 
-  const goHome = () => { setScreen('home'); refresh(); };
+  const goHome = () => { setScreen('tabs'); refresh(); };
 
   /** Runs `go`, asking first when it would take the person out of a shared room. */
   const leavingRoom = useCallback((go: () => void) => {
@@ -63,39 +75,82 @@ export default function App() {
     } catch (e) { Alert.alert('열지 못했어요', message(e) || '파일을 읽는 중 문제가 생겼어요.'); }
   }, [engine, leavingRoom]);
 
-  const openBoard = (id: string) => {
+  const openBoard = ({ id }: BoardEntry) => {
     if (id === engine.boardId) return setScreen('board');
     leavingRoom(() => { engine.openBoard(id).then(() => setScreen('board')).catch((e) => Alert.alert('열지 못했어요', message(e))); });
   };
-  const startNew = () => leavingRoom(() => { engine.newBoard(); setScreen('board'); });
-  const rename = (id: string, name: string) => { engine.rename(id, name).then(refresh).catch(() => Alert.alert('이름을 바꾸지 못했어요')); };
-  const remove = (b: BoardEntry) => {
-    Alert.alert(`‘${b.name}’ 보드를 삭제할까요?`, '삭제한 보드는 되살릴 수 없어요.', [
-      { text: '취소', style: 'cancel' },
-      { text: '삭제', style: 'destructive', onPress: () => { engine.remove(b.id).then(refresh).catch(() => Alert.alert('삭제하지 못했어요')); } },
-    ]);
+  const startNew = (tool: DrawTool) => leavingRoom(() => { engine.newBoard(); engine.tool = tool; setScreen('board'); });
+
+  const exportBoard = async (b: BoardEntry, kind: ExportKind) => {
+    try {
+      const { text, name } = await library.load(b.id);
+      const board = deserialize(text);
+      if (!visible(board).length) return Alert.alert('빈 보드예요', '내보낼 그림이 없어요.');
+      if (kind === 'png') setPng({ board, name });
+      else if (kind === 'svg') await shareText(name, 'svg', toSvg(board)!);
+      else await shareText(name, 'sketchboard', text);
+    } catch (e) { Alert.alert('내보내지 못했어요', message(e)); }
   };
 
+  const openTool = (t: Tool) => {
+    const a = t.action;
+    if (a === 'join') { if (engine.session) setScreen('board'); else setJoining(true); }
+    else if (a === 'open') openFile();
+    else if ('draw' in a) startNew(a.draw);
+    else setExporting({ ...t, action: a });
+  };
+
+  const rename = (b: BoardEntry) => Alert.prompt('보드 이름', undefined, [
+    { text: '취소', style: 'cancel' },
+    { text: '저장', onPress: (name?: string) => { if (name?.trim()) engine.rename(b.id, name).then(refresh).catch(() => Alert.alert('이름을 바꾸지 못했어요')); } },
+  ], 'plain-text', b.name);
+  const remove = (b: BoardEntry) => Alert.alert(`‘${b.name}’ 보드를 삭제할까요?`, '삭제한 보드는 되살릴 수 없어요.', [
+    { text: '취소', style: 'cancel' },
+    { text: '삭제', style: 'destructive', onPress: () => { engine.remove(b.id).then(refresh).catch(() => Alert.alert('삭제하지 못했어요')); } },
+  ]);
+  const boardMenu = (b: BoardEntry) => {
+    const items: [string, () => void][] = [
+      ['이어서 그리기', () => openBoard(b)],
+      ['이름 바꾸기', () => rename(b)],
+      ['이미지(PNG)로 내보내기', () => exportBoard(b, 'png')],
+      ['벡터(SVG)로 내보내기', () => exportBoard(b, 'svg')],
+      ['보드 파일로 저장·공유', () => exportBoard(b, 'file')],
+      ['삭제', () => remove(b)],
+    ];
+    ActionSheetIOS.showActionSheetWithOptions(
+      { title: b.name, options: [...items.map(([l]) => l), '취소'], cancelButtonIndex: items.length, destructiveButtonIndex: items.length - 1 },
+      (i) => { if (items[i]) setTimeout(items[i][1], 350); }, // the next sheet can only appear once this one has closed
+    );
+  };
+
+  const tabs = { boards, liveId: engine.session ? engine.boardId : null, onTool: openTool, onBoard: openBoard, onMore: boardMenu };
   return (
     <SafeAreaProvider>
       <View style={styles.root}>
         <StatusBar style="dark" />
-        {ready && screen === 'home' && (
-          <HomeScreen
-            boards={boards}
-            currentId={engine.session ? engine.boardId : null}
-            onOpen={openBoard}
-            onNew={startNew}
-            onJoin={() => setJoining(true)}
-            onOpenFile={openFile}
-            onRename={rename}
-            onRemove={remove}
-          />
-        )}
         {ready && screen === 'board' && <BoardScreen engine={engine} onHome={goHome} onOpenFile={openFile} />}
-        {screen === 'home' && (
+        {ready && screen === 'tabs' && exporting && (
+          <ExportScreen tool={exporting} boards={boards} onBack={() => setExporting(null)} onPick={(b) => exportBoard(b, exporting.action.exportAs)} />
+        )}
+        {ready && screen === 'tabs' && !exporting && (
+          <>
+            {tab === 'home' && <HomeScreen {...tabs} />}
+            {tab === 'files' && <FilesScreen {...tabs} onRecent={() => setTab('home')} />}
+            {tab === 'search' && <SearchScreen {...tabs} />}
+            {tab === 'tools' && <ToolsScreen onOpen={openTool} />}
+            <TabBar tab={tab} onChange={setTab} />
+          </>
+        )}
+        {screen === 'tabs' && (
           <RoomSheet engine={engine} visible={joining} freshBoard onClose={() => setJoining(false)} onJoined={() => { setJoining(false); setScreen('board'); }} />
         )}
+        {png ? (
+          <PngExport board={png.board} onDone={(b64) => {
+            setPng(null);
+            if (!b64) return Alert.alert('이미지를 만들지 못했어요');
+            sharePng(png.name, b64).catch((e) => Alert.alert('공유하지 못했어요', message(e)));
+          }} />
+        ) : null}
       </View>
     </SafeAreaProvider>
   );

@@ -1,12 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useRef, useState } from 'react';
+import { ActionSheetIOS, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Rect } from 'react-native-svg';
-import { BoardCanvas, ElementContent } from '../components/BoardCanvas';
+import { BoardCanvas } from '../components/BoardCanvas';
+import { PngExport } from '../components/PngExport';
 import { Button, IconButton } from '../components/ui';
 import type { BoardEngine, Tool } from '../engine';
 import { sharePng, shareText } from '../exporter';
-import { LIMITS, PALETTE, SIZES, STICKY_COLORS, boardBounds, serialize, toSvg, visible, type BoardElement } from '../shared/board';
+import { LIMITS, PALETTE, SIZES, STICKY_COLORS, serialize, toSvg, visible, type BoardElement } from '../shared/board';
 import { colors, radius } from '../theme';
 import { RoomSheet } from './RoomSheet';
 
@@ -23,32 +23,7 @@ const TOOLS: ReadonlyArray<{ id: Tool; glyph: string; label: string }> = [
   { id: 'sticky', glyph: '🗒️', label: '메모지' },
 ];
 
-/** Renders the whole board off-screen and hands back a PNG (base64). */
-function PngExport({ engine, onDone }: { engine: BoardEngine; onDone: (b64: string | null) => void }) {
-  const ref = useRef<Svg>(null);
-  const b = boardBounds(engine.board)!;
-  const pad = 40;
-  const w = Math.ceil(b.w + pad * 2), h = Math.ceil(b.h + pad * 2);
-  const scale = Math.min(2, 4096 / Math.max(w, h));
-  useEffect(() => {
-    const t = setTimeout(() => {
-      try { ref.current?.toDataURL((b64) => onDone(b64 || null), { width: Math.round(w * scale), height: Math.round(h * scale) }); } catch { onDone(null); }
-    }, 200);
-    return () => clearTimeout(t);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const x = Math.floor(b.x - pad), y = Math.floor(b.y - pad);
-  return (
-    <View pointerEvents="none" style={{ position: 'absolute', left: -20000, top: 0, width: w, height: h }}>
-      <Svg ref={ref} width={w} height={h} viewBox={`${x} ${y} ${w} ${h}`}>
-        <Rect x={x} y={y} width={w} height={h} fill="#FFFFFF" />
-        {visible(engine.board).map((el) => <ElementContent key={el.id} el={el} />)}
-      </Svg>
-    </View>
-  );
-}
-
 export function BoardScreen({ engine, onHome, onOpenFile }: { engine: BoardEngine; onHome: () => void; onOpenFile: () => void }) {
-  const [menu, setMenu] = useState(false);
   const [room, setRoom] = useState(false);
   const [exportingPng, setExportingPng] = useState(false);
   const [toast, setToast] = useState('');
@@ -78,7 +53,6 @@ export function BoardScreen({ engine, onHome, onOpenFile }: { engine: BoardEngin
   };
 
   const run = async (fn: () => Promise<void>) => {
-    setMenu(false);
     try { await fn(); } catch (e) { say(e instanceof Error ? e.message : '실패했어요'); }
   };
   const exportSvg = () => run(async () => {
@@ -90,14 +64,28 @@ export function BoardScreen({ engine, onHome, onOpenFile }: { engine: BoardEngin
     if (empty) return say('저장할 그림이 아직 없어요');
     await shareText(engine.boardName, 'sketchboard', serialize(engine.board));
   });
-  const exportPng = () => { setMenu(false); if (empty) return say('내보낼 그림이 아직 없어요'); setExportingPng(true); };
+  const exportPng = () => { if (empty) return say('내보낼 그림이 아직 없어요'); setExportingPng(true); };
   const clearAll = () => {
-    setMenu(false);
     if (empty) return;
     Alert.alert('전체를 지울까요?', '되돌리기(↶)로 다시 살릴 수 있어요.', [
       { text: '취소', style: 'cancel' },
       { text: '전체 지우기', style: 'destructive', onPress: () => engine.clearAll() },
     ]);
+  };
+
+  const openMenu = () => {
+    const items: [string, () => void][] = [
+      ['그림 전체 보기', () => { engine.fit(); engine.emit(); }],
+      ['이미지(PNG)로 내보내기', exportPng],
+      ['벡터(SVG)로 내보내기', exportSvg],
+      ['보드 파일로 저장·공유', exportFile],
+      ['파일 열기 (보드 · hwp · hwpx)', onOpenFile],
+      ['전체 지우기', clearAll],
+    ];
+    ActionSheetIOS.showActionSheetWithOptions(
+      { title: engine.boardName, options: [...items.map(([l]) => l), '취소'], cancelButtonIndex: items.length, destructiveButtonIndex: items.length - 1 },
+      (i) => { if (items[i]) setTimeout(items[i][1], 350); }, // the next sheet can only appear once this one has closed
+    );
   };
 
   const online = engine.session !== null;
@@ -106,15 +94,17 @@ export function BoardScreen({ engine, onHome, onOpenFile }: { engine: BoardEngin
   return (
     <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
       <View style={styles.top}>
-        <IconButton label="홈으로" glyph="‹" onPress={onHome} />
+        <Pressable accessibilityRole="button" accessibilityLabel="뒤로" hitSlop={8} onPress={onHome} style={styles.back}>
+          <Text style={styles.backText}>‹ 뒤로</Text>
+        </Pressable>
         <IconButton label="되돌리기" glyph="↶" onPress={() => engine.undo()} disabled={engine.history.undo.length === 0} />
         <IconButton label="다시 하기" glyph="↷" onPress={() => engine.redo()} disabled={engine.history.redo.length === 0} />
-        <Text style={styles.name} numberOfLines={1}>{engine.boardName}</Text>
+        <Text style={styles.name} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{engine.boardName}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="함께 그리기" onPress={() => setRoom(true)}
           style={[styles.net, online && engine.status !== 'online' && { backgroundColor: '#F6E7C4' }, online && engine.status === 'online' && { backgroundColor: '#DCEFE2' }]}>
           <Text style={styles.netText}>{netLabel}</Text>
         </Pressable>
-        <IconButton label="메뉴" glyph="⋯" onPress={() => setMenu(true)} />
+        <IconButton label="메뉴" glyph="⋯" onPress={openMenu} />
       </View>
 
       <View style={{ flex: 1 }}>
@@ -168,28 +158,12 @@ export function BoardScreen({ engine, onHome, onOpenFile }: { engine: BoardEngin
       </View>
 
       {exportingPng ? (
-        <PngExport engine={engine} onDone={(b64) => {
+        <PngExport board={engine.board} onDone={(b64) => {
           setExportingPng(false);
           if (!b64) return say('이미지를 만들지 못했어요');
           sharePng(engine.boardName, b64).catch((e) => say(e instanceof Error ? e.message : '공유하지 못했어요'));
         }} />
       ) : null}
-
-      <Modal visible={menu} transparent animationType="slide" onRequestClose={() => setMenu(false)}>
-        <View style={styles.backdrop}>
-          <Pressable style={{ flex: 1 }} onPress={() => setMenu(false)} accessibilityLabel="닫기" />
-          <SafeAreaView edges={['bottom']} style={styles.sheet}>
-            <View style={styles.grab} />
-            <Button variant="secondary" label="🔍  그림 전체 보기" onPress={() => { engine.fit(); engine.emit(); setMenu(false); }} style={styles.menuBtn} />
-            <Button variant="secondary" label="🖼  이미지(PNG)로 내보내기" onPress={exportPng} style={styles.menuBtn} />
-            <Button variant="secondary" label="✏️  벡터(SVG)로 내보내기" onPress={exportSvg} style={styles.menuBtn} />
-            <Button variant="secondary" label="💾  보드 파일로 저장·공유" onPress={exportFile} style={styles.menuBtn} />
-            <Button variant="secondary" label="📂  파일 열기 (보드 · hwp · hwpx)" onPress={() => { setMenu(false); setTimeout(onOpenFile, 350); /* iOS cannot show the picker while the menu is closing */ }} style={styles.menuBtn} />
-            <Button variant="danger" label="🗑  전체 지우기" onPress={clearAll} style={styles.menuBtn} />
-            <Button variant="ghost" label="닫기" onPress={() => setMenu(false)} />
-          </SafeAreaView>
-        </View>
-      </Modal>
 
       <RoomSheet engine={engine} visible={room} onClose={() => setRoom(false)} onJoined={() => setRoom(true)} />
 
@@ -216,6 +190,8 @@ export function BoardScreen({ engine, onHome, onOpenFile }: { engine: BoardEngin
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   top: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingVertical: 4, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+  back: { height: 44, justifyContent: 'center', paddingHorizontal: 10 },
+  backText: { fontSize: 17, fontWeight: '700', color: colors.accentPress },
   name: { flex: 1, textAlign: 'center', fontSize: 15, fontWeight: '700', color: colors.text, paddingHorizontal: 6 },
   net: { height: 36, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.bg, justifyContent: 'center', marginRight: 2 },
   netText: { fontSize: 14, fontWeight: '700', color: colors.text },
@@ -237,8 +213,6 @@ const styles = StyleSheet.create({
   toolLabel: { marginTop: 1, fontSize: 11, fontWeight: '700', color: colors.sub },
   backdrop: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'flex-end' },
   sheet: { backgroundColor: colors.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: 20, paddingBottom: 24 },
-  grab: { alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: colors.border, marginBottom: 14 },
-  menuBtn: { marginBottom: 8, alignItems: 'flex-start' },
   editTitle: { fontSize: 20, fontWeight: '800', color: colors.text, marginBottom: 10 },
   textInput: { minHeight: 110, maxHeight: 200, borderWidth: 1.5, borderColor: colors.border, borderRadius: radius.md - 2, backgroundColor: colors.bg, padding: 14, fontSize: 17, color: colors.text, textAlignVertical: 'top' },
   editRow: { flexDirection: 'row', gap: 10, marginTop: 12 },
