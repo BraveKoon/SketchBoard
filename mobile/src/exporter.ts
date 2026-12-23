@@ -11,7 +11,7 @@ async function shareFile(file: File, mimeType: string, UTI: string, title: strin
 export async function shareText(name: string, ext: 'svg' | 'sketchboard', content: string) {
   const file = new File(Paths.cache, `${safe(name)}.${ext}`);
   file.create({ overwrite: true });
-  file.write(content);
+  await file.write(content);
   if (ext === 'svg') await shareFile(file, 'image/svg+xml', 'public.svg-image', '벡터 이미지 저장·공유');
   else await shareFile(file, 'application/json', 'public.json', '보드 파일 저장·공유');
 }
@@ -22,6 +22,6 @@ export async function sharePng(name: string, base64: string) {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   const file = new File(Paths.cache, `${safe(name)}.png`);
   file.create({ overwrite: true });
-  file.write(bytes);
+  await file.write(bytes);
   await shareFile(file, 'image/png', 'public.png', '이미지 저장·공유');
 }

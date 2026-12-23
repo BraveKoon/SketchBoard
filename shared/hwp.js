@@ -47,10 +47,11 @@ class DocError extends Error {}
 const clean = (s) => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f\ue000-\uf8ff\ufffe\uffff]/g, '')
   .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '').replace(/\t/g, '    ');
 
-/** Cell: { r, c, rs, cs, w, text }. Builds a table block, or null when the grid makes no sense. */
-function tableBlock(cells) {
+/** Cell: { r, c, rs, cs, w, text }. Returns the table; words of cells with an impossible position follow as paragraphs. */
+function tableBlocks(cells) {
   const ok = cells.filter((c) => c.r < 5000 && c.c < 200 && c.rs >= 1 && c.cs >= 1 && c.rs <= 5000 && c.cs <= 200);
-  if (!ok.length) return null;
+  const lost = cells.filter((c) => !ok.includes(c) && c.text).map((c) => ({ text: c.text }));
+  if (!ok.length) return lost;
   const cols = Math.max(...ok.map((c) => c.c + c.cs));
   const widths = new Array(cols).fill(0);
   for (const c of ok) if (c.cs === 1 && c.w > 0) widths[c.c] = Math.max(widths[c.c], c.w);
@@ -65,7 +66,7 @@ function tableBlock(cells) {
   const rows = [];
   for (const c of ok) (rows[c.r] ??= []).push(c);
   for (let i = 0; i < rows.length; i++) rows[i] ??= [];
-  return { rows, widths: widths.map((w) => w || avg) };
+  return [{ rows, widths: widths.map((w) => w || avg) }, ...lost];
 }
 const flat = (blocks) => blocks.map((b) => (b.rows ? b.rows.map((r) => r.map((c) => c.text).join('  ')).join('\n') : b.text)).join('\n').replace(/^\n+|\n+$/g, '');
 
@@ -126,7 +127,7 @@ function readSectionXml(xml) {
     else if (para && !close && name === 'hyphen') para.text += '-';
     else if (name === 'tbl' && !self) {
       if (!close) tables.push({ cells: [], inText }), inText = 0;
-      else { const t = tables.pop(); if (t) { inText = t.inText; const b = tableBlock(t.cells); if (b && para) para.after.push(b); } }
+      else { const t = tables.pop(); if (t) { inText = t.inText; if (para) para.after.push(...tableBlocks(t.cells)); } }
     } else if (name === 'tc' && !self) {
       if (!close) { cells.push({ r: 0, c: 0, rs: 1, cs: 1, w: 0, body: [] }); outs.push(cells[cells.length - 1].body); }
       else { const c = cells.pop(); outs.length > 1 && outs.pop(); if (c) tables[tables.length - 1]?.cells.push({ r: c.r, c: c.c, rs: c.rs, cs: c.cs, w: c.w, text: flat(c.body) }); }
@@ -228,7 +229,7 @@ function inflate(data) {
   return out;
 }
 
-const TAG = { PARA: 66, TEXT: 67, CTRL: 71, LIST: 72 };
+const TAG = { PARA: 66, TEXT: 67, CTRL: 71, LIST: 72, TABLE: 77 };
 
 function readHwp5(bytes) {
   const files = readCfb(bytes);
@@ -281,18 +282,20 @@ function readControl(ctrl) {
   if (id === 'tbl ') {
     const cells = [];
     let cell = null;
+    const tableAt = ctrl.kids.findIndex((x) => x.tag === TAG.TABLE);
     for (const k of ctrl.kids) {
       if (k.tag === TAG.LIST) {
         const d = new DataView(k.data.buffer, k.data.byteOffset, k.data.byteLength);
-        cell = k.data.length >= 20 ? { c: d.getUint16(8, true), r: d.getUint16(10, true), cs: d.getUint16(12, true), rs: d.getUint16(14, true), w: d.getUint32(16, true), recs: [] } : null;
+        const o = k.data.length === 30 ? 6 : 8; // some writers store the paragraph count in 2 bytes instead of 4
+        const u16 = (i) => (o + i + 2 <= k.data.length ? d.getUint16(o + i, true) : 0);
+        cell = { c: u16(0), r: u16(2), cs: u16(4), rs: u16(6), w: k.data.length >= o + 12 ? d.getUint32(o + 8, true) : 0, recs: [] };
         // a caption has a list header too, but it comes before the table record and has no cell address
-        if (cell && ctrl.kids.some((x) => x.tag === 77) && ctrl.kids.indexOf(k) < ctrl.kids.findIndex((x) => x.tag === 77)) cell.caption = true;
-        if (cell) cells.push(cell);
+        cell.caption = ctrl.kids.indexOf(k) < tableAt;
+        cells.push(cell);
       } else if (k.tag === TAG.PARA && cell) cell.recs.push(k);
     }
     const caption = cells.filter((c) => c.caption).flatMap((c) => readParas(c.recs));
-    const block = tableBlock(cells.filter((c) => !c.caption).map((c) => ({ r: c.r, c: c.c, rs: c.rs, cs: c.cs, w: c.w, text: flat(readParas(c.recs)) })));
-    return block ? [...caption, block] : caption;
+    return [...caption, ...tableBlocks(cells.filter((c) => !c.caption).map((c) => ({ r: c.r, c: c.c, rs: c.rs, cs: c.cs, w: c.w, text: flat(readParas(c.recs)) })))];
   }
   // text boxes, foot/end notes…: their paragraphs follow a list header, possibly inside a shape record
   const out = readParas(ctrl.kids);

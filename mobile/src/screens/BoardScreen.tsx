@@ -184,7 +184,7 @@ export function BoardScreen({ engine, onHome, onOpenFile }: { engine: BoardEngin
             <Button variant="secondary" label="🖼  이미지(PNG)로 내보내기" onPress={exportPng} style={styles.menuBtn} />
             <Button variant="secondary" label="✏️  벡터(SVG)로 내보내기" onPress={exportSvg} style={styles.menuBtn} />
             <Button variant="secondary" label="💾  보드 파일로 저장·공유" onPress={exportFile} style={styles.menuBtn} />
-            <Button variant="secondary" label="📂  파일 열기 (보드 · hwp · hwpx)" onPress={() => { setMenu(false); onOpenFile(); }} style={styles.menuBtn} />
+            <Button variant="secondary" label="📂  파일 열기 (보드 · hwp · hwpx)" onPress={() => { setMenu(false); setTimeout(onOpenFile, 350); /* iOS cannot show the picker while the menu is closing */ }} style={styles.menuBtn} />
             <Button variant="danger" label="🗑  전체 지우기" onPress={clearAll} style={styles.menuBtn} />
             <Button variant="ghost" label="닫기" onPress={() => setMenu(false)} />
           </SafeAreaView>

@@ -17,12 +17,12 @@ export const library = createLibrary({
     }
     return [...names];
   },
-  read: (n) => new File(dir(), n).text(),
+  read: async (n) => new File(dir(), n).text(),
   // Write a temporary copy first: an interrupted save never leaves a half-written board.
   write: async (n, text) => {
     const tmp = new File(dir(), `${n}.tmp`);
     tmp.create({ overwrite: true });
-    tmp.write(text);
+    await tmp.write(text); // must finish before the move replaces the real file
     await tmp.move(new File(dir(), n), { overwrite: true });
   },
   remove: async (n) => { const f = new File(dir(), n); if (f.exists) f.delete(); },

@@ -17,4 +17,6 @@ export function newBoardId(): string;
 export function cleanName(s: unknown): string;
 export function defaultName(d?: Date): string;
 export function snapshot(board: Board, name: string, updatedAt?: number): Snapshot;
+export interface Saver { push(id: string, s: Snapshot): void; get(id: string): Snapshot | undefined; drop(id: string): void; flush(): Promise<void> }
+export function createSaver(save: (id: string, s: Snapshot) => Promise<unknown>, onError?: () => void): Saver;
 export function createLibrary(fs: LibraryStorage): Library;

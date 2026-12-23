@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyOp, createBoard, deserialize, put, visible } from '../src/shared/board.js';
-import { createLibrary, defaultName, newBoardId, snapshot } from '../src/shared/library.js';
+import { createLibrary, createSaver, defaultName, newBoardId, snapshot } from '../src/shared/library.js';
 
 function memFs() {
   const files = new Map();
@@ -67,4 +67,17 @@ test('ids from outside cannot escape the folder', async () => {
     await assert.rejects(lib.load(id)); await assert.rejects(lib.remove(id)); await assert.rejects(lib.save(id, snapshot(drawn('x'), 'x')));
   }
   assert.equal(defaultName(new Date(2026, 11, 3, 9, 5)), '12월 3일 09:05 보드');
+});
+
+test('a failed save is kept and stored on a later flush, even after switching boards', async () => {
+  const lib = createLibrary(memFs()), a = newBoardId(), b = newBoardId();
+  let broken = true, errors = 0;
+  const saver = createSaver(async (id, s) => { if (broken) throw new Error('ENOSPC'); return lib.save(id, s); }, () => { errors++; });
+  saver.push(a, snapshot(drawn('가'), 'A', 1)); await saver.flush();
+  saver.push(b, snapshot(drawn('나'), 'B', 2)); await saver.flush();
+  assert.equal(errors, 1, 'one warning, not one per stroke');
+  assert.match(saver.get(a).text, /가/);
+  broken = false; await saver.flush();
+  assert.deepEqual((await lib.list()).map((e) => e.name), ['B', 'A']);
+  assert.equal(saver.get(a), undefined);
 });

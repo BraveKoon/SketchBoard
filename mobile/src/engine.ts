@@ -1,6 +1,6 @@
 import { File, Paths } from 'expo-file-system';
 import { library } from './library';
-import { cleanName, defaultName, newBoardId, snapshot } from './shared/library';
+import { cleanName, createSaver, defaultName, newBoardId, snapshot } from './shared/library';
 import {
   PALETTE, STICKY_COLORS, applyOp, boardBounds, clearOps, createBoard, createHistory, deserialize, hitTest, newId, put,
   record, redo, thin, tombstone, undo, visible,
@@ -45,7 +45,7 @@ export class BoardEngine {
   private lastCursor = 0;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private unsaved: { id: string; board: Board } | null = null;
-  private saveFailed = false;
+  private saver = createSaver(library.save, () => this.onSaveError());
   rev = 0;
 
   subscribe(fn: () => void) { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; }
@@ -74,12 +74,9 @@ export class BoardEngine {
   async flushSave() {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     const u = this.unsaved;
-    if (!u) return;
     this.unsaved = null;
-    try { await library.save(u.id, snapshot(u.board, this.boardName)); this.saveFailed = false; } catch {
-      if (!this.saveFailed) this.onSaveError();
-      this.saveFailed = true;
-    }
+    if (u) this.saver.push(u.id, snapshot(u.board, this.boardName));
+    await this.saver.flush();
   }
   /** Puts another board on screen. The current one is saved first and stays in the list. */
   switchTo(board: Board, id: string, name: string) {
@@ -95,7 +92,7 @@ export class BoardEngine {
   async openBoard(id: string) {
     if (id === this.boardId) return;
     await this.flushSave();
-    const f = await library.load(id);
+    const f = this.saver.get(id) ?? await library.load(id);
     this.switchTo(deserialize(f.text), id, f.name);
   }
   /** An opened file becomes a new board in the library. */
@@ -113,6 +110,7 @@ export class BoardEngine {
   }
   async remove(id: string) {
     if (id === this.boardId) this.newBoard();
+    this.saver.drop(id);
     await library.remove(id);
   }
   private changed() { this.scheduleSave(); this.emit(); }

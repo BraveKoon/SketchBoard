@@ -3,7 +3,7 @@ import {
   createHistory, deserialize, fontSize, hitTest, newId, nextV, pathD, put, record, redo, serialize, textLines, thin,
   tombstone, toSvg, undo, visible,
 } from '../shared/board.js';
-import { defaultName, newBoardId, snapshot } from '../shared/library.js';
+import { createSaver, defaultName, newBoardId, snapshot } from '../shared/library.js';
 import { buildInvite, connect, makeClientId, makeRoomCode, parseInvite } from '../shared/sync.js';
 
 const $ = (id) => document.getElementById(id);
@@ -58,7 +58,7 @@ function afterChange() { redraw(); updateButtons(); scheduleSave(); }
 // Autosave. `unsaved` remembers which board the edit belonged to; switchBoard() always flushes first.
 let saveTimer = null;
 let unsaved = null;
-let saveFailed = false;
+const saver = createSaver((id, s) => api.library.save(id, s), () => toast('자동 저장을 하지 못했어요. 디스크 공간을 확인해 주세요.'));
 function scheduleSave() {
   unsaved = { id: boardId, board, name: ui.boardName };
   clearTimeout(saveTimer);
@@ -66,13 +66,9 @@ function scheduleSave() {
 }
 async function flushSave() {
   clearTimeout(saveTimer);
-  if (!unsaved) return;
-  const { id, board: b, name } = unsaved;
+  if (unsaved) saver.push(unsaved.id, snapshot(unsaved.board, unsaved.name));
   unsaved = null;
-  try { await api.library.save(id, snapshot(b, name)); saveFailed = false; } catch {
-    if (!saveFailed) toast('자동 저장을 하지 못했어요. 디스크 공간을 확인해 주세요.');
-    saveFailed = true;
-  }
+  await saver.flush();
 }
 
 function updateButtons() {
@@ -495,7 +491,7 @@ async function openFromLibrary(id) {
   if (id === boardId) return boardsDlg.close();
   if (!mayLeaveRoom()) return;
   await flushSave();
-  const f = await api.library.load(id);
+  const f = saver.get(id) ?? await api.library.load(id);
   if (f.error) return toast(f.error);
   switchBoard(deserialize(f.text), id, f.name);
   boardsDlg.close();
@@ -562,6 +558,7 @@ function boardCard(e) {
   }), iconButton('🗑', '삭제', async () => {
     if (!confirm(`‘${e.name}’ 보드를 삭제할까요?\n삭제한 보드는 되살릴 수 없어요.`)) return;
     if (e.id === boardId) { clearTimeout(saveTimer); switchBoard(createBoard(), newBoardId(), defaultName()); }
+    saver.drop(e.id);
     await api.library.remove(e.id);
     renderBoards();
   }));

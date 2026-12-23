@@ -18,6 +18,28 @@ export function snapshot(board, name, updatedAt = Date.now()) {
   return { name, updatedAt, text: serialize(board, { name, updatedAt }), thumb: thumbSvg(board), count: visible(board).length };
 }
 
+/**
+ * Keeps snapshots until they are really stored: one that fails (full disk, file locked by antivirus) is tried again
+ * on the next flush instead of being forgotten. `onError` is called once per run of failures.
+ */
+export function createSaver(save, onError = () => {}) {
+  const waiting = new Map(); // id → newest snapshot not yet stored
+  let failing = false;
+  return {
+    push(id, s) { waiting.set(id, s); },
+    get: (id) => waiting.get(id),
+    drop(id) { waiting.delete(id); },
+    async flush() {
+      let failed = false;
+      for (const [id, s] of [...waiting]) {
+        try { await save(id, s); if (waiting.get(id) === s) waiting.delete(id); } catch { failed = true; }
+      }
+      if (failed && !failing) onError();
+      failing = failed;
+    },
+  };
+}
+
 export function createLibrary(fs) {
   let index = null;
   let tail = Promise.resolve();

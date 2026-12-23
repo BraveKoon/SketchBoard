@@ -85,7 +85,12 @@ const library = createLibrary({
   write: async (n, text) => {
     const file = path.join(boardsDir(), n);
     await writeFile(`${file}.tmp`, text, 'utf8');
-    await rename(`${file}.tmp`, file);
+    for (let i = 0; ; i++) { // Windows: antivirus may hold the old file for a moment
+      try { await rename(`${file}.tmp`, file); break; } catch (err) {
+        if (i >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
+        await new Promise((r) => setTimeout(r, 50 * (i + 1)));
+      }
+    }
   },
   remove: (n) => rm(path.join(boardsDir(), n), { force: true }),
 });
