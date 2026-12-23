@@ -16,7 +16,7 @@ sync_one() {
   done
 }
 [ "${1:-}" = "--check" ] && CHECK=1
-sync_one mobile/src/shared board.js board.d.ts sync.js sync.d.ts
-sync_one desktop/src/shared board.js board.d.ts sync.js sync.d.ts relay.js
+sync_one mobile/src/shared board.js board.d.ts sync.js sync.d.ts hwp.js hwp.d.ts library.js library.d.ts
+sync_one desktop/src/shared board.js board.d.ts sync.js sync.d.ts hwp.js hwp.d.ts library.js library.d.ts relay.js
 sync_one server/src board.js relay.js
 exit $status

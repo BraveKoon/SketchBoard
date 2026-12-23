@@ -1,74 +1,79 @@
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Button, LogoMark } from '../components/ui';
-import { colors, radius } from '../theme';
+import { BoardRow, Empty } from '../components/Cards';
+import { TAB_BAR_SPACE } from '../components/TabBar';
+import { LogoMark } from '../components/ui';
+import { toolById } from '../tools';
+import { colors, radius, shadow } from '../theme';
+import type { TabProps } from './types';
 
-const PERKS = ['보드 수·그리기 제한 없음', '워터마크 없음', '광고·로그인·구독 없음', 'PNG·SVG 내보내기 무료'];
-const STEPS = [
-  ['1', '그리기', '펜·형광펜·도형·글자·메모지로 자유롭게 그려요. 두 손가락으로 확대·이동해요.'],
-  ['2', '함께 그리기', '초대 주소를 입력하면 친구의 그림과 커서가 실시간으로 보여요.'],
-  ['3', '저장·공유', '이미지(PNG), 벡터(SVG), 보드 파일로 내보내요.'],
-] as const;
+const QUICK = ['new', 'join', 'hwp', 'sticky', 'board', 'png'];
+const PROMOS = [
+  { icon: '🎨', title: '모든 기능이 무료예요', body: '보드 수 제한도 워터마크도 없어요. 광고와 로그인도 없이 쓰세요.' },
+  { icon: '👥', title: '함께 그려요', body: '초대 주소만 있으면 친구의 그림과 커서가 실시간으로 보여요.' },
+  { icon: '📄', title: '한글 문서 위에 그려요', body: 'hwp·hwpx 문서의 글자와 표를 가져와 그 위에 메모하세요.' },
+];
 
-export function HomeScreen({ hasBoard, onContinue, onNew, onJoin, onOpenFile }: {
-  hasBoard: boolean; onContinue: () => void; onNew: () => void; onJoin: () => void; onOpenFile: () => void;
-}) {
+export function HomeScreen({ boards, liveId, onTool, onBoard, onMore }: TabProps) {
   return (
-    <SafeAreaView style={styles.root}>
-      <ScrollView contentContainerStyle={styles.body} bounces={false}>
-        <View style={styles.hero}>
-          <LogoMark size={84} />
-          <Text style={styles.title}>SketchBoard</Text>
-          <Text style={styles.lead}>함께 그리는 화이트보드</Text>
-        </View>
+    <SafeAreaView style={s.root} edges={['top']}>
+      <ScrollView contentContainerStyle={{ paddingBottom: TAB_BAR_SPACE + 40 }}>
+        <View style={s.top}><LogoMark size={34} /><Text style={s.brand}>SketchBoard</Text></View>
+        <Text style={s.h1}>환영합니다</Text>
 
-        {hasBoard ? <Button big label="✏️  이어서 그리기" onPress={onContinue} /> : <Button big label="✏️  그리기 시작" onPress={onNew} />}
-        <Button big variant="secondary" label="👥  초대 주소로 참가" onPress={onJoin} style={{ marginTop: 12 }} />
-        <View style={styles.row}>
-          {hasBoard ? <Button variant="ghost" label="새 보드" onPress={onNew} style={styles.half} /> : null}
-          <Button variant="ghost" label="📂 파일 열기" onPress={onOpenFile} style={styles.half} />
-        </View>
-
-        <View style={styles.card}>
-          {STEPS.map(([n, t, d]) => (
-            <View key={n} style={styles.step}>
-              <View style={styles.stepNum}><Text style={styles.stepNumText}>{n}</Text></View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.promos} snapToInterval={296} decelerationRate="fast">
+          {PROMOS.map((p) => (
+            <View key={p.title} style={s.promo}>
+              <View style={s.promoArt}><Text style={{ fontSize: 34 }}>{p.icon}</Text></View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.stepTitle}>{t}</Text>
-                <Text style={styles.stepDesc}>{d}</Text>
+                <Text style={s.promoTitle}>{p.title}</Text>
+                <Text style={s.promoBody}>{p.body}</Text>
               </View>
             </View>
           ))}
-        </View>
+        </ScrollView>
 
-        <View style={styles.perks}>
-          {PERKS.map((p) => (
-            <View key={p} style={styles.perk}><Text style={styles.perkText}>✓ {p}</Text></View>
-          ))}
+        <Text style={s.h2}>무엇을 하시겠습니까?</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.quick}>
+          {QUICK.map((id) => {
+            const t = toolById.get(id);
+            if (!t) return null;
+            return (
+              <Pressable key={id} accessibilityRole="button" accessibilityLabel={t.title} onPress={() => onTool(t)} style={s.q}>
+                <View style={s.qIcon}><Text style={{ fontSize: 28 }}>{t.icon}</Text></View>
+                <Text style={s.qLabel} numberOfLines={1}>{t.short}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        <View style={s.tabs}><Text style={s.tabOn}>최근 작업</Text></View>
+        <View style={{ paddingHorizontal: 20 }}>
+          {boards.length === 0
+            ? <Empty text={'아직 그린 보드가 없어요.\n위에서 골라 시작해 보세요.'} />
+            : boards.map((b) => <BoardRow key={b.id} board={b} live={b.id === liveId} onPress={onBoard} onMore={onMore} />)}
         </View>
-        <Text style={styles.foot}>모든 기능이 무료예요</Text>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  body: { padding: 24, paddingBottom: 36, maxWidth: 560, width: '100%', alignSelf: 'center' },
-  hero: { alignItems: 'center', marginTop: 20, marginBottom: 30 },
-  title: { marginTop: 16, fontSize: 32, fontWeight: '800', color: colors.text, letterSpacing: -0.5 },
-  lead: { marginTop: 4, fontSize: 17, color: colors.sub },
-  row: { flexDirection: 'row', gap: 8, marginTop: 6 },
-  half: { flex: 1 },
-  card: { marginTop: 22, backgroundColor: colors.surface, borderRadius: radius.lg, padding: 18, gap: 16, borderWidth: 1, borderColor: colors.border },
-  step: { flexDirection: 'row', gap: 14, alignItems: 'flex-start' },
-  stepNum: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
-  stepNumText: { color: colors.accentPress, fontWeight: '800', fontSize: 16 },
-  stepTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
-  stepDesc: { marginTop: 2, fontSize: 14, color: colors.sub, lineHeight: 20 },
-  perks: { marginTop: 22, flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' },
-  perk: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.pill, paddingVertical: 6, paddingHorizontal: 12 },
-  perkText: { color: colors.sub, fontSize: 13, fontWeight: '600' },
-  foot: { marginTop: 16, textAlign: 'center', color: colors.accentPress, fontWeight: '700' },
+  top: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, paddingTop: 8 },
+  brand: { fontSize: 17, fontWeight: '800', color: colors.text },
+  h1: { fontSize: 34, fontWeight: '800', color: colors.text, marginTop: 22, marginHorizontal: 20, letterSpacing: -0.5 },
+  promos: { paddingHorizontal: 20, gap: 12, paddingVertical: 18 },
+  promo: { width: 284, flexDirection: 'row', gap: 14, alignItems: 'center', backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: 14, ...shadow },
+  promoArt: { width: 74, height: 96, borderRadius: radius.sm, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
+  promoTitle: { fontSize: 16, fontWeight: '800', color: colors.text },
+  promoBody: { marginTop: 4, fontSize: 13, lineHeight: 19, color: colors.sub },
+  h2: { fontSize: 20, fontWeight: '700', color: colors.text, marginHorizontal: 20, marginTop: 8 },
+  quick: { paddingHorizontal: 20, gap: 12, paddingVertical: 14 },
+  q: { width: 84, alignItems: 'center' },
+  qIcon: { width: 76, height: 76, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  qLabel: { marginTop: 8, fontSize: 13, color: colors.text, fontWeight: '600' },
+  tabs: { flexDirection: 'row', marginTop: 22, marginHorizontal: 20, borderBottomWidth: 1, borderBottomColor: colors.border },
+  tabOn: { fontSize: 17, fontWeight: '800', color: colors.text, paddingVertical: 10, paddingHorizontal: 4, borderBottomWidth: 3, borderBottomColor: colors.accent, marginBottom: -1 },
 });

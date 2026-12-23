@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Button } from '../components/ui';
 import type { BoardEngine } from '../engine';
 import { buildInvite, makeRoomCode, parseInvite } from '../shared/sync';
 import { colors, radius } from '../theme';
 
 /** Join (or leave) a shared room. The phone can join rooms; the desktop app or the relay server hosts them. */
-export function RoomSheet({ engine, visible, onClose, onJoined }: { engine: BoardEngine; visible: boolean; onClose: () => void; onJoined: () => void }) {
+export function RoomSheet({ engine, visible, freshBoard, onClose, onJoined }: {
+  engine: BoardEngine; visible: boolean; onClose: () => void; onJoined: () => void;
+  /** Join with an empty board (from Home), so the last opened board is not poured into someone else's room. */
+  freshBoard?: boolean;
+}) {
   const [name, setName] = useState(engine.me.name);
   const [text, setText] = useState('');
   const [error, setError] = useState('');
@@ -23,19 +27,18 @@ export function RoomSheet({ engine, visible, onClose, onJoined }: { engine: Boar
       created = !!inv;
     }
     if (!inv) { setError('초대 주소가 올바르지 않아요. 예: ws://192.168.0.5:8787/ABC123'); return; }
+    if (freshBoard) engine.newBoard();
     engine.join(inv.url, name);
     setError(created ? '새 방을 만들었어요. 주소를 친구에게 공유하세요.' : '');
     onJoined();
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityLabel="닫기" />
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={styles.sheet}>
-            <View style={styles.grab} />
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <ScrollView style={styles.root} contentContainerStyle={styles.sheet} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+        <Pressable accessibilityRole="button" accessibilityLabel="닫기" hitSlop={10} onPress={onClose}><Text style={styles.back}>‹ 뒤로</Text></Pressable>
             <Text style={styles.title}>함께 그리기</Text>
+            <Text style={styles.desc}>같은 보드에 실시간으로 함께 그립니다</Text>
             <Text style={styles.label}>내 이름</Text>
             <TextInput style={styles.input} value={name} onChangeText={setName} maxLength={24} placeholder="이름" placeholderTextColor={colors.sub} />
             {live ? (
@@ -63,21 +66,19 @@ export function RoomSheet({ engine, visible, onClose, onJoined }: { engine: Boar
                 </Text>
               </View>
             )}
-            <Button label="닫기" variant="ghost" onPress={onClose} style={{ marginTop: 8 }} />
-          </View>
-        </KeyboardAvoidingView>
-      </View>
+      </ScrollView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'flex-end' },
-  sheet: { backgroundColor: colors.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: 22, paddingBottom: 30 },
-  grab: { alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: colors.border, marginBottom: 14 },
-  title: { fontSize: 22, fontWeight: '800', color: colors.text, marginBottom: 8 },
-  label: { marginTop: 10, marginBottom: 6, fontSize: 13, fontWeight: '700', color: colors.sub },
-  input: { borderWidth: 1.5, borderColor: colors.border, borderRadius: radius.md - 2, backgroundColor: colors.bg, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, color: colors.text },
+  root: { flex: 1, backgroundColor: colors.bg },
+  sheet: { padding: 20, paddingBottom: 36 },
+  back: { color: colors.accentPress, fontSize: 17, fontWeight: '700', marginBottom: 12 },
+  title: { fontSize: 26, fontWeight: '800', color: colors.text, letterSpacing: -0.3 },
+  desc: { marginTop: 6, marginBottom: 8, fontSize: 15, color: colors.sub },
+  label: { marginTop: 10, marginBottom: 6, fontSize: 14, fontWeight: '700', color: colors.sub },
+  input: { borderWidth: 1.5, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface, padding: 14, fontSize: 16, color: colors.text },
   status: { marginTop: 8, fontSize: 16, fontWeight: '700', color: colors.text },
   invite: { backgroundColor: colors.accentSoft, borderRadius: radius.md - 2, padding: 12, marginBottom: 10, color: colors.text, fontSize: 14 },
   error: { marginTop: 8, color: colors.accentPress, fontWeight: '600' },

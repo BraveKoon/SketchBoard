@@ -1,7 +1,9 @@
 import { File, Paths } from 'expo-file-system';
+import { library } from './library';
+import { cleanName, createSaver, defaultName, newBoardId, snapshot } from './shared/library';
 import {
   PALETTE, STICKY_COLORS, applyOp, boardBounds, clearOps, createBoard, createHistory, deserialize, hitTest, newId, put,
-  record, redo, serialize, thin, tombstone, undo, visible,
+  record, redo, thin, tombstone, undo, visible,
   type Board, type BoardElement, type HistoryStep, type Op,
 } from './shared/board';
 import { connect, makeClientId, type Peer, type Session, type SyncStatus } from './shared/sync';
@@ -11,11 +13,15 @@ export interface View { x: number; y: number; s: number }
 export interface Cursor { x: number; y: number; peer?: Peer; t: number }
 
 const SHAPES: Tool[] = ['line', 'arrow', 'rect', 'ellipse'];
-const AUTOSAVE = () => new File(Paths.document, 'board.sketchboard');
+/** Where version 0.1 kept its only board. */
+const OLD_BOARD = () => new File(Paths.document, 'board.sketchboard');
 
 /** All board state and editing logic for the iOS app (the same rules as the desktop renderer). */
 export class BoardEngine {
   board: Board = createBoard();
+  boardId = newBoardId();
+  boardName = defaultName();
+  onSaveError: () => void = () => {};
   history = createHistory();
   view: View = { x: 0, y: 0, s: 1 };
   tool: Tool = 'pen';
@@ -38,6 +44,8 @@ export class BoardEngine {
   private lastFlush = 0;
   private lastCursor = 0;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private unsaved: { id: string; board: Board } | null = null;
+  private saver = createSaver(library.save, () => this.onSaveError());
   rev = 0;
 
   subscribe(fn: () => void) { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; }
@@ -47,20 +55,63 @@ export class BoardEngine {
   toBoard(sx: number, sy: number): [number, number] { return [(sx - this.view.x) / this.view.s, (sy - this.view.y) / this.view.s]; }
 
   // ---------- persistence ----------
-  async restore() {
-    try {
-      const f = AUTOSAVE();
-      if (f.exists) this.board = deserialize(await f.text());
-    } catch { /* a corrupt autosave just starts a fresh board */ }
-    for (const el of visible(this.board)) this.lastZ = Math.max(this.lastZ, el.z);
-    this.fit(); this.emit();
+/** Moves the single board of version 0.1 into the library (the old file goes only once the copy is stored). */
+  async migrate() {
+    const f = OLD_BOARD();
+    if (!f.exists) return;
+    let old: Board;
+    try { old = deserialize(await f.text()); } catch { return; }
+    if (visible(old).length) await library.save(newBoardId(), snapshot(old, '이전에 그리던 보드'));
+    f.delete();
   }
   hasContent() { return visible(this.board).length > 0; }
   private scheduleSave() {
+    this.unsaved = { id: this.boardId, board: this.board };
     if (this.saveTimer) clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => {
-      try { const f = AUTOSAVE(); f.create({ overwrite: true }); f.write(serialize(this.board)); } catch { /* disk full etc. */ }
-    }, 800);
+    this.saveTimer = setTimeout(() => { this.flushSave(); }, 800);
+  }
+  /** Stores pending edits now (before switching boards, leaving the app, listing boards). */
+  async flushSave() {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    const u = this.unsaved;
+    this.unsaved = null;
+    if (u) this.saver.push(u.id, snapshot(u.board, this.boardName));
+    await this.saver.flush();
+  }
+  /** Puts another board on screen. The current one is saved first and stays in the list. */
+  switchTo(board: Board, id: string, name: string) {
+    this.flushSave();
+    this.leave();
+    this.board = board; this.boardId = id; this.boardName = name;
+    this.history = createHistory(); this.draft = null; this.gesture = null;
+    this.lastZ = 0;
+    for (const el of visible(board)) this.lastZ = Math.max(this.lastZ, el.z);
+    this.fit(); this.emit();
+  }
+  newBoard() { this.switchTo(createBoard(), newBoardId(), defaultName()); }
+  async openBoard(id: string) {
+    if (id === this.boardId) return;
+    await this.flushSave();
+    const f = this.saver.get(id) ?? await library.load(id);
+    this.switchTo(deserialize(f.text), id, f.name);
+  }
+  /** An opened file becomes a new board in the library. */
+  async openImported(board: Board, name: string) {
+    this.switchTo(board, newBoardId(), name);
+    this.scheduleSave();
+    await this.flushSave();
+  }
+  async rename(id: string, raw: string) {
+    const name = cleanName(raw);
+    if (!name) return;
+    if (id === this.boardId) { this.boardName = name; this.emit(); }
+    await this.flushSave();
+    await library.rename(id, name);
+  }
+  async remove(id: string) {
+    if (id === this.boardId) this.newBoard();
+    this.saver.drop(id);
+    await library.remove(id);
   }
   private changed() { this.scheduleSave(); this.emit(); }
 
@@ -77,18 +128,6 @@ export class BoardEngine {
     const befores = visible(this.board).map((el) => ({ id: el.id, before: el }));
     if (!befores.length) return;
     this.commit({ k: 'batch', ops: clearOps(this.board, this.me.id) }, befores);
-  }
-  /** Replaces the board with a loaded file through normal ops (undoable, and synced to the room). */
-  loadFile(text: string) {
-    const loaded = deserialize(text);
-    const ops = clearOps(this.board, this.me.id);
-    const befores: HistoryStep[] = visible(this.board).map((el) => ({ id: el.id, before: el }));
-    for (const el of visible(loaded)) {
-      const copy = { ...el, id: newId(this.me.id), by: this.me.id, v: 1, z: this.nextZ() };
-      ops.push(put(copy)); befores.push({ id: copy.id, before: null });
-    }
-    this.commit({ k: 'batch', ops }, befores);
-    this.fit();
   }
 
   // ---------- view ----------
