@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { ActionSheetIOS, Alert, AppState, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -32,6 +32,7 @@ export default function App() {
   const [tab, setTab] = useState<TabId>('home');
   const [exporting, setExporting] = useState<(Tool & { action: { exportAs: ExportKind } }) | null>(null);
   const [png, setPng] = useState<{ board: Board; name: string } | null>(null);
+  const exportBusy = useRef(false); // one export at a time: a second tap must not swap the picture or open a second share sheet
   const [ready, setReady] = useState(false);
   const [joining, setJoining] = useState(false);
   const [boards, setBoards] = useState<BoardEntry[]>([]);
@@ -82,14 +83,24 @@ export default function App() {
   const startNew = (tool: DrawTool) => leavingRoom(() => { engine.newBoard(); engine.tool = tool; setScreen('board'); });
 
   const exportBoard = async (b: BoardEntry, kind: ExportKind) => {
+    if (exportBusy.current) return;
+    exportBusy.current = true;
+    let drawing = false; // the PNG is still being drawn; onPng finishes the export
     try {
+      await engine.flushSave(); // include strokes that are not stored yet
       const { text, name } = await library.load(b.id);
       const board = deserialize(text);
-      if (!visible(board).length) return Alert.alert('빈 보드예요', '내보낼 그림이 없어요.');
-      if (kind === 'png') setPng({ board, name });
+      if (!visible(board).length) Alert.alert('빈 보드예요', '내보낼 그림이 없어요.');
+      else if (kind === 'png') { drawing = true; setPng({ board, name }); }
       else if (kind === 'svg') await shareText(name, 'svg', toSvg(board)!);
       else await shareText(name, 'sketchboard', text);
-    } catch (e) { Alert.alert('내보내지 못했어요', message(e)); }
+    } catch (e) { Alert.alert('내보내지 못했어요', message(e)); } finally { if (!drawing) exportBusy.current = false; }
+  };
+  const onPng = async (name: string, b64: string | null) => {
+    setPng(null);
+    try {
+      if (b64) await sharePng(name, b64); else Alert.alert('이미지를 만들지 못했어요');
+    } catch (e) { Alert.alert('공유하지 못했어요', message(e)); } finally { exportBusy.current = false; }
   };
 
   const openTool = (t: Tool) => {
@@ -145,11 +156,7 @@ export default function App() {
           <RoomSheet engine={engine} visible={joining} freshBoard onClose={() => setJoining(false)} onJoined={() => { setJoining(false); setScreen('board'); }} />
         )}
         {png ? (
-          <PngExport board={png.board} onDone={(b64) => {
-            setPng(null);
-            if (!b64) return Alert.alert('이미지를 만들지 못했어요');
-            sharePng(png.name, b64).catch((e) => Alert.alert('공유하지 못했어요', message(e)));
-          }} />
+          <PngExport board={png.board} onDone={(b64) => onPng(png.name, b64)} />
         ) : null}
       </View>
     </SafeAreaProvider>
