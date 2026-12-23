@@ -6,7 +6,7 @@ import { BoardCanvas, ElementContent } from '../components/BoardCanvas';
 import { Button, IconButton } from '../components/ui';
 import type { BoardEngine, Tool } from '../engine';
 import { sharePng, shareText } from '../exporter';
-import { PALETTE, SIZES, STICKY_COLORS, boardBounds, serialize, toSvg, visible, type BoardElement } from '../shared/board';
+import { LIMITS, PALETTE, SIZES, STICKY_COLORS, boardBounds, serialize, toSvg, visible, type BoardElement } from '../shared/board';
 import { colors, radius } from '../theme';
 import { RoomSheet } from './RoomSheet';
 
@@ -84,11 +84,11 @@ export function BoardScreen({ engine, onHome, onOpenFile }: { engine: BoardEngin
   const exportSvg = () => run(async () => {
     const svg = toSvg(engine.board);
     if (!svg) return say('내보낼 그림이 아직 없어요');
-    await shareText('내 보드', 'svg', svg);
+    await shareText(engine.boardName, 'svg', svg);
   });
   const exportFile = () => run(async () => {
     if (empty) return say('저장할 그림이 아직 없어요');
-    await shareText('내 보드', 'sketchboard', serialize(engine.board));
+    await shareText(engine.boardName, 'sketchboard', serialize(engine.board));
   });
   const exportPng = () => { setMenu(false); if (empty) return say('내보낼 그림이 아직 없어요'); setExportingPng(true); };
   const clearAll = () => {
@@ -109,7 +109,7 @@ export function BoardScreen({ engine, onHome, onOpenFile }: { engine: BoardEngin
         <IconButton label="홈으로" glyph="‹" onPress={onHome} />
         <IconButton label="되돌리기" glyph="↶" onPress={() => engine.undo()} disabled={engine.history.undo.length === 0} />
         <IconButton label="다시 하기" glyph="↷" onPress={() => engine.redo()} disabled={engine.history.redo.length === 0} />
-        <View style={{ flex: 1 }} />
+        <Text style={styles.name} numberOfLines={1}>{engine.boardName}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="함께 그리기" onPress={() => setRoom(true)}
           style={[styles.net, online && engine.status !== 'online' && { backgroundColor: '#F6E7C4' }, online && engine.status === 'online' && { backgroundColor: '#DCEFE2' }]}>
           <Text style={styles.netText}>{netLabel}</Text>
@@ -171,7 +171,7 @@ export function BoardScreen({ engine, onHome, onOpenFile }: { engine: BoardEngin
         <PngExport engine={engine} onDone={(b64) => {
           setExportingPng(false);
           if (!b64) return say('이미지를 만들지 못했어요');
-          sharePng('내 보드', b64).catch((e) => say(e instanceof Error ? e.message : '공유하지 못했어요'));
+          sharePng(engine.boardName, b64).catch((e) => say(e instanceof Error ? e.message : '공유하지 못했어요'));
         }} />
       ) : null}
 
@@ -184,7 +184,7 @@ export function BoardScreen({ engine, onHome, onOpenFile }: { engine: BoardEngin
             <Button variant="secondary" label="🖼  이미지(PNG)로 내보내기" onPress={exportPng} style={styles.menuBtn} />
             <Button variant="secondary" label="✏️  벡터(SVG)로 내보내기" onPress={exportSvg} style={styles.menuBtn} />
             <Button variant="secondary" label="💾  보드 파일로 저장·공유" onPress={exportFile} style={styles.menuBtn} />
-            <Button variant="secondary" label="📂  보드 파일 열기" onPress={() => { setMenu(false); onOpenFile(); }} style={styles.menuBtn} />
+            <Button variant="secondary" label="📂  파일 열기 (보드 · hwp · hwpx)" onPress={() => { setMenu(false); onOpenFile(); }} style={styles.menuBtn} />
             <Button variant="danger" label="🗑  전체 지우기" onPress={clearAll} style={styles.menuBtn} />
             <Button variant="ghost" label="닫기" onPress={() => setMenu(false)} />
           </SafeAreaView>
@@ -199,7 +199,7 @@ export function BoardScreen({ engine, onHome, onOpenFile }: { engine: BoardEngin
           <View style={styles.sheet}>
             <Text style={styles.editTitle}>{editing?.el ? (editing.el.type === 'sticky' ? '메모 고치기' : '글자 고치기') : engine.tool === 'sticky' ? '메모 쓰기' : '글자 쓰기'}</Text>
             <TextInput
-              style={styles.textInput} value={draftText} onChangeText={setDraftText} multiline autoFocus maxLength={500}
+              style={styles.textInput} value={draftText} onChangeText={setDraftText} multiline autoFocus maxLength={LIMITS.text}
               placeholder="내용을 입력하세요" placeholderTextColor={colors.sub} accessibilityLabel="내용"
             />
             <View style={styles.editRow}>
@@ -216,6 +216,7 @@ export function BoardScreen({ engine, onHome, onOpenFile }: { engine: BoardEngin
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   top: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingVertical: 4, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+  name: { flex: 1, textAlign: 'center', fontSize: 15, fontWeight: '700', color: colors.text, paddingHorizontal: 6 },
   net: { height: 36, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.bg, justifyContent: 'center', marginRight: 2 },
   netText: { fontSize: 14, fontWeight: '700', color: colors.text },
   empty: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', gap: 6 },

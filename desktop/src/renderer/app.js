@@ -1,8 +1,9 @@
 import {
-  PALETTE, SIZES, STICKY_COLORS, STICKY_H, STICKY_W, applyOp, arrowHeadD, bounds, boardBounds, clearOps, createBoard,
+  PALETTE, SIZES, STICKY_COLORS, STICKY_H, STICKY_W, applyOp, arrowHeadD, bounds, boardBounds, createBoard,
   createHistory, deserialize, fontSize, hitTest, newId, nextV, pathD, put, record, redo, serialize, textLines, thin,
   tombstone, toSvg, undo, visible,
 } from '../shared/board.js';
+import { defaultName, newBoardId, snapshot } from '../shared/library.js';
 import { buildInvite, connect, makeClientId, makeRoomCode, parseInvite } from '../shared/sync.js';
 
 const $ = (id) => document.getElementById(id);
@@ -23,7 +24,8 @@ store.set('sb-id', me.id);
 let board = createBoard();
 let history = createHistory();
 const view = { x: 0, y: 0, s: 1 };
-const ui = { tool: 'pen', color: PALETTE[0], size: 4, sticky: STICKY_COLORS[0], boardName: '내 보드' };
+const ui = { tool: 'pen', color: PALETTE[0], size: 4, sticky: STICKY_COLORS[0], boardName: defaultName() };
+let boardId = newBoardId();
 let session = null;      // collaboration session
 let hosting = false;
 let invite = null;
@@ -37,9 +39,11 @@ const pathCache = new Map();
 const redraw = () => { dirty = true; };
 function toast(msg) {
   const el = $('toast');
-  el.textContent = msg; el.hidden = false;
+  el.textContent = msg;
+  if (el.matches(':popover-open')) el.hidePopover();
+  el.showPopover(); // top layer, so it is also readable above an open dialog
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => { el.hidden = true; }, 2800);
+  toast.t = setTimeout(() => el.hidePopover(), 2800);
 }
 
 // ---------- committing edits (local apply + broadcast + undo step) ----------
@@ -51,10 +55,24 @@ function commit(op, befores) {
 }
 function afterChange() { redraw(); updateButtons(); scheduleSave(); }
 
+// Autosave. `unsaved` remembers which board the edit belonged to; switchBoard() always flushes first.
 let saveTimer = null;
+let unsaved = null;
+let saveFailed = false;
 function scheduleSave() {
+  unsaved = { id: boardId, board, name: ui.boardName };
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => store.set('sb-board', serialize(board)), 600);
+  saveTimer = setTimeout(flushSave, 600);
+}
+async function flushSave() {
+  clearTimeout(saveTimer);
+  if (!unsaved) return;
+  const { id, board: b, name } = unsaved;
+  unsaved = null;
+  try { await api.library.save(id, snapshot(b, name)); saveFailed = false; } catch {
+    if (!saveFailed) toast('자동 저장을 하지 못했어요. 디스크 공간을 확인해 주세요.');
+    saveFailed = true;
+  }
 }
 
 function updateButtons() {
@@ -424,6 +442,8 @@ window.addEventListener('keydown', (e) => {
     else if (k === 'y') { e.preventDefault(); doRedo(); }
     else if (k === 's') { e.preventDefault(); saveBoard(); }
     else if (k === 'o') { e.preventDefault(); openBoard(); }
+    else if (k === 'b') { e.preventDefault(); showBoards(); }
+    else if (k === 'n') { e.preventDefault(); newBoard(); }
     return;
   }
   if (typing) return;
@@ -451,32 +471,123 @@ async function saveBoard() {
   if (r.saved) toast('저장했어요');
 }
 
-/** Replaces the board with `loaded` through normal ops, so it is undoable and reaches everyone in the room. */
-function loadBoard(loaded, name) {
-  const ops = clearOps(board, me.id);
-  const befores = visible(board).map((el) => ({ id: el.id, before: el }));
-  for (const el of visible(loaded)) {
-    const copy = { ...el, id: newId(me.id), by: me.id, v: 1, z: nextZ() };
-    ops.push(put(copy));
-    befores.push({ id: copy.id, before: null });
-  }
-  commit({ k: 'batch', ops }, befores);
-  if (name) ui.boardName = name;
+/** Puts another board on the canvas. The current one is saved first and stays in the list. */
+function switchBoard(next, id, name) {
+  closeEditor(true);
+  flushSave();
+  leaveRoom();
+  board = next; boardId = id; history = createHistory();
+  draft = null; gesture = null; panning = null; pathCache.clear();
+  lastZ = 0;
+  for (const el of visible(board)) lastZ = Math.max(lastZ, el.z);
+  setBoardName(name);
   fitView();
+}
+function setBoardName(name) { ui.boardName = name; $('boardTitle').value = name; document.title = `${name} - SketchBoard`; }
+const mayLeaveRoom = () => !session || confirm('지금 방에서 나가고 다른 보드를 열까요?\n(함께 그린 그림은 내 보드에 남아요)');
+
+function newBoard() {
+  if (!mayLeaveRoom()) return;
+  switchBoard(createBoard(), newBoardId(), defaultName());
+  boardsDlg.close();
+}
+async function openFromLibrary(id) {
+  if (id === boardId) return boardsDlg.close();
+  if (!mayLeaveRoom()) return;
+  await flushSave();
+  const f = await api.library.load(id);
+  if (f.error) return toast(f.error);
+  switchBoard(deserialize(f.text), id, f.name);
+  boardsDlg.close();
 }
 async function openBoard() {
   let f;
   try { f = await api.openBoard(); } catch { return toast('파일을 열지 못했어요'); }
-  if (!f) return;
-  useFile(f);
+  if (f) useFile(f);
 }
+/** An opened file becomes a new board in the library; the board that was on screen is kept. */
 function useFile(f) {
-  try {
-    if (visible(board).length && !confirm('지금 보드를 이 파일로 바꿀까요?\n(되돌리기로 돌아올 수 있어요)')) return;
-    loadBoard(deserialize(f.text), f.name);
-    toast(`‘${f.name}’을(를) 열었어요`);
-  } catch (err) { toast(err.message || '파일을 열지 못했어요'); }
+  if (f.error) return toast(f.error);
+  if (!mayLeaveRoom()) return;
+  try { switchBoard(deserialize(f.text), newBoardId(), f.name); } catch (err) { return toast(err.message); }
+  scheduleSave(); flushSave();
+  boardsDlg.close();
+  toast(f.truncated ? `문서가 길어서 앞부분 ${f.pages}쪽만 가져왔어요`
+    : f.kind === 'board' ? `‘${f.name}’을(를) 열었어요` : `한글 문서의 글자와 표를 가져왔어요 (${f.pages}쪽)`);
 }
+
+// ---------- board library ----------
+const boardsDlg = $('boardsDialog');
+function when(t) {
+  if (!t) return '';
+  const min = Math.floor((Date.now() - t) / 60000);
+  if (min < 1) return '방금 전';
+  if (min < 60) return `${min}분 전`;
+  if (min < 24 * 60) return `${Math.floor(min / 60)}시간 전`;
+  return new Date(t).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' });
+}
+async function renderBoards() {
+  const list = await api.library.list();
+  const grid = $('boardGrid');
+  grid.replaceChildren(...list.map(boardCard));
+  if (!list.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = '아직 그린 보드가 없어요.'; grid.append(p); }
+}
+function iconButton(glyph, label, onClick) {
+  const b = document.createElement('button');
+  b.className = 'icon-btn'; b.textContent = glyph; b.title = label; b.setAttribute('aria-label', label);
+  b.addEventListener('click', onClick);
+  return b;
+}
+function boardCard(e) {
+  const card = document.createElement('div');
+  card.className = `board-card${e.id === boardId ? ' current' : ''}`;
+  const open = document.createElement('button');
+  open.className = 'board-open'; open.setAttribute('aria-label', `${e.name} 열기`);
+  const thumb = document.createElement('div'); thumb.className = 'board-thumb';
+  if (e.thumb) { const img = document.createElement('img'); img.alt = ''; img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(e.thumb)}`; thumb.append(img); } else thumb.textContent = '미리보기 없음';
+  open.append(thumb);
+  open.addEventListener('click', () => openFromLibrary(e.id));
+  const info = document.createElement('div'); info.className = 'board-info';
+  const names = document.createElement('div'); names.className = 'names';
+  const title = document.createElement('strong'); title.textContent = e.name; title.title = e.name;
+  const time = document.createElement('small'); time.textContent = e.id === boardId ? '지금 열려 있어요' : when(e.updatedAt);
+  names.append(title, time);
+  info.append(names, iconButton('✎', '이름 바꾸기', () => {
+    const input = document.createElement('input'); input.value = e.name; input.maxLength = 80; input.setAttribute('aria-label', '새 이름');
+    title.replaceWith(input); input.focus(); input.select();
+    let done = false;
+    const finish = async (save) => { if (done) return; done = true; if (save) await renameBoard(e.id, input.value); renderBoards(); };
+    input.addEventListener('keydown', (k) => { if (k.key === 'Enter') finish(true); else if (k.key === 'Escape') { k.preventDefault(); finish(false); } });
+    input.addEventListener('blur', () => finish(true));
+  }), iconButton('🗑', '삭제', async () => {
+    if (!confirm(`‘${e.name}’ 보드를 삭제할까요?\n삭제한 보드는 되살릴 수 없어요.`)) return;
+    if (e.id === boardId) { clearTimeout(saveTimer); switchBoard(createBoard(), newBoardId(), defaultName()); }
+    await api.library.remove(e.id);
+    renderBoards();
+  }));
+  card.append(open, info);
+  return card;
+}
+async function renameBoard(id, raw) {
+  const name = raw.trim();
+  if (!name) return;
+  if (id === boardId) { setBoardName(name); if (unsaved) unsaved.name = name; }
+  await flushSave();
+  await api.library.rename(id, name);
+}
+async function showBoards() {
+  closeEditor(true);
+  await flushSave();
+  await renderBoards();
+  if (!boardsDlg.open) boardsDlg.showModal();
+}
+$('btnBoards').addEventListener('click', showBoards);
+$('boardsNew').addEventListener('click', newBoard);
+$('boardsOpen').addEventListener('click', openBoard);
+$('boardsClose').addEventListener('click', () => boardsDlg.close());
+$('boardTitle').addEventListener('change', (e) => { renameBoard(boardId, e.target.value); e.target.value = ui.boardName; });
+$('boardTitle').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') { if (e.key === 'Escape') e.target.value = ui.boardName; e.target.blur(); } });
+api.library.onFlush(() => { closeEditor(true); return flushSave(); });
 $('btnSave').addEventListener('click', saveBoard);
 $('btnOpen').addEventListener('click', openBoard);
 api.onBoardOpened(useFile);
@@ -601,23 +712,42 @@ $('btnJoin').addEventListener('click', () => {
 });
 $('joinInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnJoin').click(); });
 
-$('btnLeave').addEventListener('click', async () => {
+/** Leaves the room; if this computer was the host, the room closes too. */
+async function leaveRoom() {
+  if (!session) return;
   const wasHost = hosting;
   stopSession(); hosting = false;
+  renderShare();
   if (wasHost) await api.stopRelay();
-  renderShare(); setShareStatus('방에서 나왔어요. 그린 그림은 내 보드에 그대로 남아 있어요.');
+}
+$('btnLeave').addEventListener('click', async () => {
+  await leaveRoom();
+  setShareStatus('방에서 나왔어요. 그린 그림은 내 보드에 그대로 남아 있어요.');
 });
 $('nameInput').addEventListener('change', applyName);
 
 // ---------- start ----------
 buildSizes();
 setTool('pen');
-const saved = store.get('sb-board');
-if (saved) { try { board = deserialize(saved); } catch { /* ignore a corrupt autosave */ } }
-for (const el of visible(board)) lastZ = Math.max(lastZ, el.z);
+setBoardName(ui.boardName);
 fitView();
 updateButtons();
-api.initialBoard().then((f) => { if (f) useFile(f); }).catch(() => {});
+/** Versions up to 0.1 kept a single board in localStorage: move it into the library (removed only once it is stored). */
+async function migrate() {
+  const old = store.get('sb-board');
+  if (!old) return;
+  let b;
+  try { b = deserialize(old); } catch { return; }
+  if (visible(b).length) await api.library.save(newBoardId(), snapshot(b, '이전에 그리던 보드'));
+  localStorage.removeItem('sb-board');
+}
+async function start() {
+  await migrate().catch(() => {});
+  const f = await api.initialBoard();
+  if (f) useFile(f);
+  else if ((await api.library.list()).length) await showBoards();
+}
+start().catch(() => toast('저장된 보드 목록을 읽지 못했어요'));
 requestAnimationFrame(loop);
 // exposed for the smoke test only
 window.__sb = { get board() { return board; }, ui };

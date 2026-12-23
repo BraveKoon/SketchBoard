@@ -6,7 +6,11 @@ import { buildInvite, makeRoomCode, parseInvite } from '../shared/sync';
 import { colors, radius } from '../theme';
 
 /** Join (or leave) a shared room. The phone can join rooms; the desktop app or the relay server hosts them. */
-export function RoomSheet({ engine, visible, onClose, onJoined }: { engine: BoardEngine; visible: boolean; onClose: () => void; onJoined: () => void }) {
+export function RoomSheet({ engine, visible, freshBoard, onClose, onJoined }: {
+  engine: BoardEngine; visible: boolean; onClose: () => void; onJoined: () => void;
+  /** Join with an empty board (from Home), so the last opened board is not poured into someone else's room. */
+  freshBoard?: boolean;
+}) {
   const [name, setName] = useState(engine.me.name);
   const [text, setText] = useState('');
   const [error, setError] = useState('');
@@ -23,6 +27,7 @@ export function RoomSheet({ engine, visible, onClose, onJoined }: { engine: Boar
       created = !!inv;
     }
     if (!inv) { setError('초대 주소가 올바르지 않아요. 예: ws://192.168.0.5:8787/ABC123'); return; }
+    if (freshBoard) engine.newBoard();
     engine.join(inv.url, name);
     setError(created ? '새 방을 만들었어요. 주소를 친구에게 공유하세요.' : '');
     onJoined();

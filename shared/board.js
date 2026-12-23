@@ -152,8 +152,43 @@ export function wrapText(text, maxChars) {
   return out;
 }
 
+/** Approximate advance width of one character in em. Hangul/CJK glyphs are a full em wide, Latin about half. */
+function charEm(ch) {
+  const c = ch.codePointAt(0);
+  if (c >= 0x1100) return 1;
+  if (c === 0x20) return 0.32;
+  return c >= 0x41 && c <= 0x5a ? 0.7 : 0.58;
+}
+
+/** Approximate width of a single line in em (multiply by the font size for board units). */
+export function textEm(line) {
+  let w = 0;
+  for (const ch of line) w += charEm(ch);
+  return w;
+}
+
+/** Wraps text to a width given in em, breaking at spaces and, for long runs (or Korean without spaces), anywhere. */
+export function wrapEm(text, maxEm) {
+  const out = [];
+  for (const raw of String(text).split('\n')) {
+    let line = '', w = 0;
+    for (const word of raw.split(/(\s+)/)) {
+      const ww = textEm(word);
+      if (line && w + ww > maxEm && word.trim()) { out.push(line.trimEnd()); line = ''; w = 0; }
+      if (ww <= maxEm) { line += word; w += ww; continue; }
+      for (const ch of word) {
+        const cw = charEm(ch);
+        if (line && w + cw > maxEm) { out.push(line); line = ''; w = 0; }
+        line += ch; w += cw;
+      }
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
+}
+
 export function textLines(el) {
-  if (el.type === 'sticky') return wrapText(el.text, 16).slice(0, 7);
+  if (el.type === 'sticky') return wrapEm(el.text, (STICKY_W - 28) / 18).slice(0, 6);
   return String(el.text).split('\n');
 }
 
@@ -166,7 +201,7 @@ export function bounds(el) {
   }
   if (el.type === 'text') {
     const fs = fontSize(el), lines = textLines(el);
-    const w = Math.max(...lines.map((l) => l.length), 1) * fs * 0.6;
+    const w = Math.max(...lines.map(textEm), 1) * fs;
     return { x: el.x, y: el.y, w, h: lines.length * fs * 1.25 };
   }
   if (el.type === 'sticky') return { x: el.x, y: el.y, w: STICKY_W, h: STICKY_H };
@@ -280,10 +315,26 @@ export function toSvg(board, { background = '#FFFFFF', padding = 40 } = {}) {
     `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${background}"/>${visible(board).map(elementSvg).join('')}</svg>`;
 }
 
+/** Small, simplified SVG preview for the board list. Empty string for an empty board. */
+export function thumbSvg(board) {
+  const small = createBoard();
+  for (const el of visible(board).slice(0, 120)) {
+    const e = { ...el };
+    if (e.points && e.points.length > 24) {
+      const step = (e.points.length - 1) / 23;
+      e.points = Array.from({ length: 24 }, (_, i) => e.points[Math.round(i * step)]);
+    }
+    if (e.text) e.text = e.text.replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, 200);
+    small.els[e.id] = e;
+  }
+  return toSvg(small, { padding: 24 }) ?? '';
+}
+
 // ---------- file format (.sketchboard) ----------
 
-export function serialize(board) {
-  return JSON.stringify({ app: 'SketchBoard', version: 1, els: visible(board) });
+/** `meta` (name, updatedAt) is optional and ignored by older versions. */
+export function serialize(board, meta = {}) {
+  return JSON.stringify({ app: 'SketchBoard', version: 1, ...meta, els: visible(board) });
 }
 
 /** Parses a .sketchboard file. Throws a user-readable Error for files that are not boards. */

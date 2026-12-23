@@ -14,6 +14,7 @@
     "dist:mac": "electron-builder --mac pkg --universal"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
     "ws": "^8.23.2"
   },
   "devDependencies": {
@@ -24,13 +25,30 @@
     "appId": "com.bravekoon.sketchboard",
     "productName": "SketchBoard",
     "copyright": "Copyright © BraveKoon",
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["src/**/*", "package.json"],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
     "fileAssociations": [
-      { "ext": "sketchboard", "name": "SketchBoard 보드", "role": "Editor" }
+      {
+        "ext": "sketchboard",
+        "name": "SketchBoard 보드",
+        "role": "Editor"
+      }
     ],
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "build/icon.png",
       "artifactName": "SketchBoard-Setup.${ext}"
     },
@@ -43,7 +61,14 @@
       "shortcutName": "SketchBoard"
     },
     "mac": {
-      "target": [{ "target": "pkg", "arch": ["universal"] }],
+      "target": [
+        {
+          "target": "pkg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
       "icon": "build/icon.png",
       "category": "public.app-category.productivity",
       "artifactName": "SketchBoard.${ext}"
@@ -54,6 +79,9 @@
       "allowCurrentUserHome": false
     }
   },
-  "repository": { "type": "git", "url": "https://github.com/BraveKoon/SketchBoard.git" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BraveKoon/SketchBoard.git"
+  },
   "homepage": "https://github.com/BraveKoon/SketchBoard"
 }
